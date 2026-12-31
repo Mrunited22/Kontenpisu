@@ -389,7 +389,7 @@ fun TimScreen(appState: AppState, store: ContentStore, refresh: Int,
                     "Tim baru langsung dapat 5 slot: Muse, Facebook, Instagram, TikTok, Threads.",
                     fontSize = 12.sp, color = TextSecondary)
             } else {
-                Button(onClick = {}, enabled = false, Modifier.fillMaxWidth().height(54.dp)) {
+                Button(onClick = {}, enabled = false, modifier = Modifier.fillMaxWidth().height(54.dp)) {
                     Text("Sudah maksimal ${DefaultCatalog.MAX_TEAMS} tim")
                 }
             }
@@ -424,7 +424,7 @@ fun AntreanScreen(store: ContentStore, refresh: Int, clipboard: androidx.compose
     var filterTeam by remember { mutableIntStateOf(0) }
     var editItem by remember { mutableStateOf<QueueItem?>(null) }
     var expandedId by remember { mutableStateOf<String?>(null) }
-    val items = store.queue.filter { filterTeam == 0 || it.team == filterTeam }
+    val queueItems = store.queue.filter { filterTeam == 0 || it.team == filterTeam }
         .sortedWith(compareBy({ it.scheduleMillis == 0L }, { it.scheduleMillis }))
     LazyColumn(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -437,8 +437,8 @@ fun AntreanScreen(store: ContentStore, refresh: Int, clipboard: androidx.compose
             Button(onClick = { editItem = QueueItem(team = if (filterTeam == 0) 1 else filterTeam) },
                 Modifier.fillMaxWidth().height(50.dp)) { Text("+ Tambah Konten") }
         }
-        if (items.isEmpty()) item { Text("Belum ada antrean.", color = TextSecondary) }
-        items(items) { q ->
+        if (queueItems.isEmpty()) item { Text("Belum ada antrean.", color = TextSecondary) }
+        items(queueItems) { q ->
             Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = CardWhite)) {
                 Column(Modifier.padding(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -536,14 +536,14 @@ fun QueueEditor(store: ContentStore, original: QueueItem, onDismiss: () -> Unit,
                     store.teams.forEach { t -> FilterChip(team == t.team, { team = t.team }, label = { Text("Tim ${t.team}") }) }
                 }
             }
-            run { OutlinedTextField(title, { title = it }, label = { Text("Judul") }, Modifier.fillMaxWidth()) }
-            run { OutlinedTextField(fileName, { fileName = it }, label = { Text("Nama file video/foto") }, Modifier.fillMaxWidth()) }
-            run { OutlinedTextField(schedule, { schedule = it }, label = { Text("Jadwal dd-MM-yyyy HH:mm") }, Modifier.fillMaxWidth()) }
-            run { OutlinedTextField(caption, { caption = it }, label = { Text("Caption utama") }, Modifier.fillMaxWidth(), minLines = 2) }
-            run { OutlinedTextField(capFb, { capFb = it }, label = { Text("Caption Facebook (opsional)") }, Modifier.fillMaxWidth()) }
-            run { OutlinedTextField(capIg, { capIg = it }, label = { Text("Caption Instagram (opsional)") }, Modifier.fillMaxWidth()) }
-            run { OutlinedTextField(capTt, { capTt = it }, label = { Text("Caption TikTok (opsional)") }, Modifier.fillMaxWidth()) }
-            run { OutlinedTextField(capTh, { capTh = it }, label = { Text("Caption Threads (opsional)") }, Modifier.fillMaxWidth()) }
+            run { OutlinedTextField(title, { title = it }, label = { Text("Judul") }, modifier = Modifier.fillMaxWidth()) }
+            run { OutlinedTextField(fileName, { fileName = it }, label = { Text("Nama file video/foto") }, modifier = Modifier.fillMaxWidth()) }
+            run { OutlinedTextField(schedule, { schedule = it }, label = { Text("Jadwal dd-MM-yyyy HH:mm") }, modifier = Modifier.fillMaxWidth()) }
+            run { OutlinedTextField(caption, { caption = it }, label = { Text("Caption utama") }, modifier = Modifier.fillMaxWidth(), minLines = 2) }
+            run { OutlinedTextField(capFb, { capFb = it }, label = { Text("Caption Facebook (opsional)") }, modifier = Modifier.fillMaxWidth()) }
+            run { OutlinedTextField(capIg, { capIg = it }, label = { Text("Caption Instagram (opsional)") }, modifier = Modifier.fillMaxWidth()) }
+            run { OutlinedTextField(capTt, { capTt = it }, label = { Text("Caption TikTok (opsional)") }, modifier = Modifier.fillMaxWidth()) }
+            run { OutlinedTextField(capTh, { capTh = it }, label = { Text("Caption Threads (opsional)") }, modifier = Modifier.fillMaxWidth()) }
             if (store.queue.any { it.id == original.id }) run {
                 TextButton(onClick = {
                     store.queue.removeAll { it.id == original.id }; store.save(); onSaved()
@@ -592,8 +592,8 @@ fun CaptionBank(store: ContentStore, clipboard: androidx.compose.ui.platform.Cli
                     TextButton(onClick = { store.captions.removeAll { it.id == c.id }; store.save(); bump() }) { Text("Hapus") }
                 }
             }
-            OutlinedTextField(title, { title = it }, label = { Text("Judul caption") }, Modifier.fillMaxWidth())
-            OutlinedTextField(text, { text = it }, label = { Text("Caption + hashtag") }, Modifier.fillMaxWidth(), minLines = 2)
+            OutlinedTextField(title, { title = it }, label = { Text("Judul caption") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(text, { text = it }, label = { Text("Caption + hashtag") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
             Button(onClick = {
                 if (text.isNotBlank()) {
                     store.captions.add(CaptionItem(team = team, title = title.ifBlank { "Caption" }, text = text))

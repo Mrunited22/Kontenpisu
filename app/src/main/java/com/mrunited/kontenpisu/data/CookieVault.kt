@@ -260,7 +260,7 @@ class CookieVault(private val context: Context) {
                 acc.serviceId == "museai" -> {
                     val n = Regex("(\\d+)\\s*$").find(acc.id)?.groupValues?.get(1)?.toIntOrNull()
                         ?: Regex("(\\d+)\\s*$").find(acc.label)?.groupValues?.get(1)?.toIntOrNull()
-                    if (n in 1..5) acc.copy(id = DefaultCatalog.slotId(n!!, "museai")) else null
+                    if (n != null && n in 1..5) acc.copy(id = DefaultCatalog.slotId(n, "museai")) else null
                 }
                 else -> null
             }

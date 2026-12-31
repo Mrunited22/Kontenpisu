@@ -78,6 +78,7 @@ import com.mrunited.kontenpisu.ui.theme.*
 import kotlinx.coroutines.*
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalFoundationApi::class)
 class BrowserActivity : ComponentActivity() {
 
     companion object {
