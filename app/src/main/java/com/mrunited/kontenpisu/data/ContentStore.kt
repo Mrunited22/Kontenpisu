@@ -10,6 +10,7 @@ import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import com.mrunited.kontenpisu.MainActivity
+import com.mrunited.kontenpisu.model.DefaultCatalog
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -47,7 +48,8 @@ data class CaptionItem(
 
 class ContentStore(private val context: Context) {
     private val file = File(context.filesDir, "kontenpisu_content.json")
-    var teams: MutableList<TeamInfo> = (1..5).map { TeamInfo(it) }.toMutableList()
+    var teams: MutableList<TeamInfo> =
+        (1..DefaultCatalog.INITIAL_TEAMS).map { TeamInfo(it) }.toMutableList()
     var queue: MutableList<QueueItem> = mutableListOf()
     var captions: MutableList<CaptionItem> = mutableListOf()
 
@@ -68,7 +70,12 @@ class ContentStore(private val context: Context) {
             o.optJSONObject("slotStatus")?.let { s -> s.keys().forEach { k -> status[k] = s.optString(k) } }
             loadedTeams.add(TeamInfo(team, o.optString("name", "Tim $team"), o.optString("niche", ""), status))
         }
-        teams = (1..5).map { n -> loadedTeams.find { it.team == n } ?: TeamInfo(n) }.toMutableList()
+        // Jumlah tim mengikuti data tersimpan/backup (5..10): tim 6-10
+        // hanya muncul bila memang pernah ditambah/diimport, tidak
+        // ditampilkan sekaligus sejak awal.
+        val teamCount = (loadedTeams.maxOfOrNull { it.team } ?: DefaultCatalog.INITIAL_TEAMS)
+            .coerceIn(DefaultCatalog.INITIAL_TEAMS, DefaultCatalog.MAX_TEAMS)
+        teams = (1..teamCount).map { n -> loadedTeams.find { it.team == n } ?: TeamInfo(n) }.toMutableList()
 
         queue = mutableListOf()
         val qArr = root.optJSONArray("queue") ?: JSONArray()
@@ -95,6 +102,32 @@ class ContentStore(private val context: Context) {
             captions.add(CaptionItem(o.optString("id", UUID.randomUUID().toString()),
                 o.optInt("team", 1), o.optString("title"), o.optString("text")))
         }
+        // Antrean/caption tim 6-10 dari backup tetap punya kartu timnya
+        // walau daftar teams di file lebih pendek.
+        val needed = maxOf(
+            queue.maxOfOrNull { it.team } ?: 0,
+            captions.maxOfOrNull { it.team } ?: 0
+        )
+        ensureTeamCount(needed)
+    }
+
+    /** Tambah kartu tim sampai [count] (dibatasi 5..10) tanpa mengubah
+     *  tim yang sudah ada. Mengembalikan jumlah tim sekarang. */
+    fun ensureTeamCount(count: Int): Int {
+        val target = count.coerceIn(DefaultCatalog.INITIAL_TEAMS, DefaultCatalog.MAX_TEAMS)
+        while (teams.size < target) teams.add(TeamInfo(teams.size + 1))
+        return teams.size
+    }
+
+    /** Tambah satu tim baru; null bila sudah maksimal 10 tim. Slot akun
+     *  tim baru dibuat pemanggil lewat DefaultCatalog.ensureTeamSlots.
+     *  Tidak ada hapus tim: login tim lama tidak pernah dibuang diam-diam. */
+    fun addTeam(): TeamInfo? {
+        if (teams.size >= DefaultCatalog.MAX_TEAMS) return null
+        val team = TeamInfo(teams.size + 1)
+        teams.add(team)
+        save()
+        return team
     }
 
     fun toJson(): JSONObject = JSONObject().apply {

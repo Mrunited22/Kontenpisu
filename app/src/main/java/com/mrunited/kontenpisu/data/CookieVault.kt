@@ -150,12 +150,10 @@ class CookieVault(private val context: Context) {
         }
     }
 
-    private fun ensureTeamSlots(state: AppState): AppState {
-        val initial = DefaultCatalog.createInitialState()
-        val missing = initial.accounts.filter { def -> state.accounts.none { it.id == def.id } }
-        if (missing.isEmpty()) return state
-        return state.copy(accounts = state.accounts + missing)
-    }
+    private fun ensureTeamSlots(state: AppState): AppState =
+        // Jaga slot tim yang sudah ada (5 awal, atau 6-10 bila user
+        // pernah menambah tim / import backup berisi tim itu).
+        DefaultCatalog.ensureTeamSlots(state, DefaultCatalog.teamCountOf(state))
 
     fun saveState(state: AppState) {
         synchronized(CookieVault::class.java) { cachedState = state }
@@ -248,8 +246,17 @@ class CookieVault(private val context: Context) {
         // Backup KontenPisu: semua layanan tim. Backup Musepisu lama:
         // akun Muse 1-5 dipetakan ke slot Muse Tim 1-5.
         val mappedImported = imported.accounts.mapNotNull { acc ->
+            // Slot KontenPisu tim 6-10 dari backup diterima apa adanya
+            // walau timnya belum ada di HP ini; slot kosongnya dibuat
+            // saat merge di bawah (existing == null).
+            val kontenTeam = DefaultCatalog.teamOfSlot(acc.id)
+            val isKontenSlot = kontenTeam != null &&
+                kontenTeam in 1..DefaultCatalog.MAX_TEAMS &&
+                acc.id == DefaultCatalog.slotId(kontenTeam, acc.serviceId) &&
+                DefaultCatalog.defaultServices.any { it.id == acc.serviceId }
             when {
                 currentById.containsKey(acc.id) -> acc
+                isKontenSlot -> acc
                 acc.serviceId == "museai" -> {
                     val n = Regex("(\\d+)\\s*$").find(acc.id)?.groupValues?.get(1)?.toIntOrNull()
                         ?: Regex("(\\d+)\\s*$").find(acc.label)?.groupValues?.get(1)?.toIntOrNull()
@@ -291,9 +298,15 @@ class CookieVault(private val context: Context) {
                 )
             }
         }
+        // Lengkapi 5 slot tiap tim yang ada sesudah merge (mis. backup
+        // hanya membawa sebagian slot Tim 8).
+        val mergedAccounts = DefaultCatalog.ensureTeamSlots(
+            current.copy(accounts = currentById.values.toList()),
+            DefaultCatalog.teamCountOf(current.copy(accounts = currentById.values.toList()))
+        ).accounts
         val next = current.copy(
             services = mergedServices,
-            accounts = currentById.values.toList(),
+            accounts = mergedAccounts,
             tabPinsSet = current.tabPinsSet || imported.tabPinsSet,
             batterySaver = current.batterySaver || imported.batterySaver,
             // Backup baru membawa pilihan tema eksplisit; backup lama

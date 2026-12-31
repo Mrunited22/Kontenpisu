@@ -15,6 +15,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -61,7 +62,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val vault = CookieVault(this)
         val store = ContentStore(this)
-        val state = vault.loadState()
+        var state = vault.loadState()
+        // Samakan kartu tim dan slot akun (mis. sesudah import backup
+        // berisi tim 6-10 di versi sebelumnya).
+        val teamCount = maxOf(store.teams.size, DefaultCatalog.teamCountOf(state))
+        val teamsBefore = store.teams.size
+        if (store.ensureTeamCount(teamCount) != teamsBefore) store.save()
+        val ensured = DefaultCatalog.ensureTeamSlots(state, teamCount)
+        if (ensured !== state) { vault.saveState(ensured); state = ensured }
         AppTheme.init(this, state.darkMode)
         BrowserActivity.setBatterySaver(state.batterySaver)
         if (!state.batterySaver) BrowserActivity.prewarm(this)
@@ -72,8 +80,12 @@ class MainActivity : ComponentActivity() {
 
 private val teamColors = listOf(
     Color(0xFF4A7DE0), Color(0xFF3DBE9B), Color(0xFFE8833A),
-    Color(0xFF9B8CF2), Color(0xFFE1306C)
+    Color(0xFF9B8CF2), Color(0xFFE1306C), Color(0xFF2AA8C9),
+    Color(0xFF7CB342), Color(0xFFD4A017), Color(0xFF8E6BC8),
+    Color(0xFFC95D8F)
 )
+private fun teamColor(team: Int): Color =
+    teamColors[(team - 1).coerceAtLeast(0) % teamColors.size]
 private val platforms = listOf("facebook" to "Facebook", "instagram" to "Instagram",
     "tiktok" to "TikTok", "threads" to "Threads")
 private val fmt = SimpleDateFormat("dd-MM-yyyy HH:mm", Locale("id", "ID"))
@@ -118,6 +130,20 @@ fun KontenPisuApp(vault: CookieVault, store: ContentStore) {
         return
     }
 
+    fun addTeam() {
+        val team = store.addTeam()
+        if (team == null) {
+            toast("Sudah maksimal ${DefaultCatalog.MAX_TEAMS} tim")
+            return
+        }
+        // Slot 5 layanan tim baru dibuat sekarang; login tim lama
+        // tidak disentuh.
+        val next = DefaultCatalog.ensureTeamSlots(appState, store.teams.size)
+        vault.saveState(next); appState = next
+        bump()
+        toast("Tim ${team.team} ditambah. Isi nama/niche lewat Ubah, lalu login 5 akunnya.")
+    }
+
     fun openAccount(account: AccountSlot) {
         val svc = appState.services.find { it.id == account.serviceId } ?: return
         // Tab melayang otomatis per tim di BrowserActivity (tanpa
@@ -157,7 +183,7 @@ fun KontenPisuApp(vault: CookieVault, store: ContentStore) {
                     } ?: throw IllegalStateException("file tujuan tidak bisa dibuka")
                 }
                 appState = vault.loadState()
-                toast("Backup KontenPisu tersimpan. Isinya sesi 25 akun + tim/antrean/caption. Ingat password-nya.")
+                toast("Backup KontenPisu tersimpan. Isinya sesi ${store.teams.size * 5} akun (${store.teams.size} tim) + antrean/caption. Ingat password-nya.")
             } catch (e: Exception) { toast("Export gagal: ${e.message}") }
         }
     }
@@ -185,7 +211,9 @@ fun KontenPisuApp(vault: CookieVault, store: ContentStore) {
             ) {
                 Column(Modifier.weight(1f)) {
                     Text("KontenPisu", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-                    Text("5 tim konten • Muse + 4 medsos", fontSize = 12.sp, color = TextSecondary)
+                    val teamCount = remember(refresh) { store.teams.size }
+                    Text("$teamCount tim konten • Muse + 4 medsos (maks ${DefaultCatalog.MAX_TEAMS})",
+                        fontSize = 12.sp, color = TextSecondary)
                 }
                 TextButton(onClick = { showSettings = true }) { Text("Pengaturan") }
             }
@@ -202,7 +230,7 @@ fun KontenPisuApp(vault: CookieVault, store: ContentStore) {
     ) { padding ->
         Box(Modifier.padding(padding).fillMaxSize().background(BgPastel)) {
             when (tab) {
-                0 -> TimScreen(appState, store, refresh, ::openAccount) { bump() }
+                0 -> TimScreen(appState, store, refresh, ::openAccount, ::addTeam) { bump() }
                 1 -> AntreanScreen(store, refresh, clipboard, ::toast) { bump() }
                 2 -> JadwalScreen(store, refresh, context, ::toast) { bump() }
                 else -> HasilScreen(store, refresh, context, clipboard)
@@ -212,7 +240,7 @@ fun KontenPisuApp(vault: CookieVault, store: ContentStore) {
 
     if (showSettings) {
         SettingsDialog(
-            prefs = prefs, appState = appState,
+            prefs = prefs, appState = appState, teamCount = store.teams.size,
             onDark = { on ->
                 val next = appState.copy(darkMode = on, darkModeSet = true)
                 vault.saveState(next); appState = next; AppTheme.set(context, on)
@@ -253,6 +281,9 @@ fun KontenPisuApp(vault: CookieVault, store: ContentStore) {
                     // Gabung data konten tanpa menimpa yang ada.
                     JSONObject(plain).optJSONObject("kontenpisuContent")?.let { content ->
                         val imported = ContentStore(context).apply { parse(content) }
+                        // Backup berisi tim 6-10: kartu timnya ikut
+                        // ditambah di HP ini (maks 10), data lama utuh.
+                        store.ensureTeamCount(imported.teams.size)
                         imported.teams.forEach { t ->
                             val local = store.teams.find { it.team == t.team }
                             if (local != null && local.name == "Tim ${t.team}" && t.name.isNotBlank()) {
@@ -263,6 +294,12 @@ fun KontenPisuApp(vault: CookieVault, store: ContentStore) {
                         imported.captions.forEach { c -> if (store.captions.none { it.id == c.id }) store.captions.add(c) }
                         store.save()
                     }
+                    // Samakan jumlah tim kartu dan slot akun sesudah
+                    // import (tim dari file maupun slot dari file).
+                    val teamCount = maxOf(store.teams.size, DefaultCatalog.teamCountOf(appState))
+                    store.ensureTeamCount(teamCount); store.save()
+                    val ensured = DefaultCatalog.ensureTeamSlots(appState, teamCount)
+                    if (ensured !== appState) { vault.saveState(ensured); appState = ensured }
                     BrowserActivity.poolClear()
                     bump()
                     toast("Import selesai. Login HP dipertahankan, slot kosong diisi dari file.")
@@ -294,7 +331,7 @@ fun PasswordDialog(title: String, message: String, needPassword: Boolean = true,
 
 @Composable
 fun TimScreen(appState: AppState, store: ContentStore, refresh: Int,
-              openAccount: (AccountSlot) -> Unit, bump: () -> Unit) {
+              openAccount: (AccountSlot) -> Unit, addTeam: () -> Unit, bump: () -> Unit) {
     var editTeam by remember { mutableStateOf<TeamInfo?>(null) }
     LazyColumn(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         items(store.teams) { team ->
@@ -305,7 +342,7 @@ fun TimScreen(appState: AppState, store: ContentStore, refresh: Int,
                 colors = CardDefaults.cardColors(containerColor = CardWhite)) {
                 Column(Modifier.padding(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(14.dp).background(teamColors[team.team - 1], RoundedCornerShape(4.dp)))
+                        Box(Modifier.size(14.dp).background(teamColor(team.team), RoundedCornerShape(4.dp)))
                         Spacer(Modifier.width(8.dp))
                         Column(Modifier.weight(1f)) {
                             Text(team.name, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = TextPrimary)
@@ -343,6 +380,21 @@ fun TimScreen(appState: AppState, store: ContentStore, refresh: Int,
             }
         }
         item {
+            if (store.teams.size < DefaultCatalog.MAX_TEAMS) {
+                Button(onClick = addTeam, Modifier.fillMaxWidth().height(54.dp)) {
+                    Text("+ Tambah Tim ${store.teams.size + 1}")
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("Sekarang ${store.teams.size} tim, maksimal ${DefaultCatalog.MAX_TEAMS}. " +
+                    "Tim baru langsung dapat 5 slot: Muse, Facebook, Instagram, TikTok, Threads.",
+                    fontSize = 12.sp, color = TextSecondary)
+            } else {
+                Button(onClick = {}, enabled = false, Modifier.fillMaxWidth().height(54.dp)) {
+                    Text("Sudah maksimal ${DefaultCatalog.MAX_TEAMS} tim")
+                }
+            }
+        }
+        item {
             Text("Ketuk layanan untuk membuka akunnya. Ketuk label status untuk mengubah status manual. " +
                 "Upload/download, kamera, mikrofon, dan lokasi bisa dipakai di semua slot untuk origin resmi platform; " +
                 "sebagian fitur upload/live tetap bisa dibatasi situsnya sendiri di WebView.",
@@ -376,9 +428,10 @@ fun AntreanScreen(store: ContentStore, refresh: Int, clipboard: androidx.compose
         .sortedWith(compareBy({ it.scheduleMillis == 0L }, { it.scheduleMillis }))
     LazyColumn(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FilterChip(filterTeam == 0, { filterTeam = 0 }, label = { Text("Semua") })
-                (1..5).forEach { n -> FilterChip(filterTeam == n, { filterTeam = n }, label = { Text("$n") }) }
+                store.teams.forEach { t -> FilterChip(filterTeam == t.team, { filterTeam = t.team }, label = { Text("${t.team}") }) }
             }
             Spacer(Modifier.height(8.dp))
             Button(onClick = { editItem = QueueItem(team = if (filterTeam == 0) 1 else filterTeam) },
@@ -389,7 +442,7 @@ fun AntreanScreen(store: ContentStore, refresh: Int, clipboard: androidx.compose
             Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = CardWhite)) {
                 Column(Modifier.padding(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(12.dp).background(teamColors[q.team - 1], RoundedCornerShape(3.dp)))
+                        Box(Modifier.size(12.dp).background(teamColor(q.team), RoundedCornerShape(3.dp)))
                         Spacer(Modifier.width(8.dp))
                         Column(Modifier.weight(1f)) {
                             Text(q.title.ifBlank { "(tanpa judul)" }, fontWeight = FontWeight.Bold, color = TextPrimary)
@@ -478,8 +531,9 @@ fun QueueEditor(store: ContentStore, original: QueueItem, onDismiss: () -> Unit,
     AlertDialog(onDismissRequest = onDismiss, title = { Text("Konten Antrean") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             run {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    (1..5).forEach { n -> FilterChip(team == n, { team = n }, label = { Text("Tim $n") }) }
+                Row(Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    store.teams.forEach { t -> FilterChip(team == t.team, { team = t.team }, label = { Text("Tim ${t.team}") }) }
                 }
             }
             run { OutlinedTextField(title, { title = it }, label = { Text("Judul") }, Modifier.fillMaxWidth()) }
@@ -524,8 +578,9 @@ fun CaptionBank(store: ContentStore, clipboard: androidx.compose.ui.platform.Cli
     Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = CardWhite)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Bank Caption & Hashtag", fontWeight = FontWeight.Bold, color = TextPrimary)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                (1..5).forEach { n -> FilterChip(team == n, { team = n }, label = { Text("$n") }) }
+            Row(Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                store.teams.forEach { t -> FilterChip(team == t.team, { team = t.team }, label = { Text("${t.team}") }) }
             }
             store.captions.filter { it.team == team }.forEach { c ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -573,7 +628,7 @@ fun JadwalScreen(store: ContentStore, refresh: Int, context: Context, toast: (St
         items(scheduled) { q ->
             Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = CardWhite)) {
                 Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(12.dp).background(teamColors[q.team - 1], RoundedCornerShape(3.dp)))
+                    Box(Modifier.size(12.dp).background(teamColor(q.team), RoundedCornerShape(3.dp)))
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(q.title.ifBlank { "(tanpa judul)" }, fontWeight = FontWeight.Bold, color = TextPrimary)
@@ -622,7 +677,7 @@ fun HasilScreen(store: ContentStore, refresh: Int, context: Context,
 }
 
 @Composable
-fun SettingsDialog(prefs: android.content.SharedPreferences, appState: AppState,
+fun SettingsDialog(prefs: android.content.SharedPreferences, appState: AppState, teamCount: Int,
                    onDark: (Boolean) -> Unit, onBattery: (Boolean) -> Unit,
                    onExport: () -> Unit, onImport: () -> Unit,
                    onDismiss: () -> Unit, toast: (String) -> Unit) {
@@ -696,7 +751,7 @@ fun SettingsDialog(prefs: android.content.SharedPreferences, appState: AppState,
             }
             run { HorizontalDivider() }
             run {
-                Text("Backup membawa sesi 25 akun + tim/antrean/caption, terenkripsi password. " +
+                Text("Backup membawa sesi ${teamCount * 5} akun ($teamCount tim) + antrean/caption, terenkripsi password. " +
                     "Backup Musepisu lama bisa diimport, akun Muse 1-5 masuk Tim 1-5.", fontSize = 12.sp)
                 Row {
                     Button(onClick = onExport) { Text("Export") }

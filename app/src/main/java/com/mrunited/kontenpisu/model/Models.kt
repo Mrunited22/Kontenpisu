@@ -72,19 +72,44 @@ object DefaultCatalog {
         ServiceDef("threads", "Threads", "https://www.threads.net", ServiceCategory.SOCIAL, 0xFF374151)
     )
 
+    /** Awal tetap 5 tim; user bisa menambah satu per ketuk sampai 10. */
+    const val INITIAL_TEAMS = 5
+    const val MAX_TEAMS = 10
+
     fun slotId(team: Int, serviceId: String) = "konten_tim${team}_$serviceId"
 
-    fun createInitialState(): AppState {
-        val accounts = (1..5).flatMap { team ->
-            defaultServices.map { svc ->
-                AccountSlot(
-                    id = slotId(team, svc.id),
-                    serviceId = svc.id,
-                    label = "Tim $team ${svc.name}",
-                    visitedOrigins = listOf(svc.url)
-                )
-            }
+    /** Nomor tim dari ID slot KontenPisu, null bila bukan pola tim. */
+    fun teamOfSlot(slotId: String): Int? =
+        Regex("^konten_tim(\\d+)_").find(slotId)?.groupValues?.get(1)?.toIntOrNull()
+
+    fun teamAccounts(team: Int): List<AccountSlot> =
+        defaultServices.map { svc ->
+            AccountSlot(
+                id = slotId(team, svc.id),
+                serviceId = svc.id,
+                label = "Tim $team ${svc.name}",
+                visitedOrigins = listOf(svc.url)
+            )
         }
+
+    /** Pastikan slot 5 layanan ada untuk tim 1..teamCount (dibatasi
+     *  5..10) tanpa menyentuh akun/login yang sudah ada. Dipakai saat
+     *  menambah tim dan saat import backup berisi tim 6-10. */
+    fun ensureTeamSlots(state: AppState, teamCount: Int): AppState {
+        val count = teamCount.coerceIn(INITIAL_TEAMS, MAX_TEAMS)
+        val missing = (1..count).flatMap { teamAccounts(it) }
+            .filter { def -> state.accounts.none { it.id == def.id } }
+        if (missing.isEmpty()) return state
+        return state.copy(accounts = state.accounts + missing)
+    }
+
+    /** Jumlah tim yang sudah ada slotnya di state (minimal 5). */
+    fun teamCountOf(state: AppState): Int =
+        (state.accounts.mapNotNull { teamOfSlot(it.id) }.maxOrNull() ?: INITIAL_TEAMS)
+            .coerceIn(INITIAL_TEAMS, MAX_TEAMS)
+
+    fun createInitialState(): AppState {
+        val accounts = (1..INITIAL_TEAMS).flatMap { teamAccounts(it) }
         return AppState(services = defaultServices, accounts = accounts, activeAccountId = null)
     }
 }
